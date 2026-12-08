@@ -144,10 +144,14 @@ RUN <<EOT
     # Check if this is a Debian based image
     if [ -f /etc/debian_version ]; then
       apt-get update
-      apt-get install -y sudo fish ripgrep less openssh-server
+      apt-get install -y sudo fish ripgrep less openssh-server locales
+      # Generate en_US.UTF-8 so LC_ALL/LANG forwarded from the host resolve.
+      sed -i 's/^# *en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen
+      grep -q '^en_US.UTF-8 UTF-8' /etc/locale.gen || echo 'en_US.UTF-8 UTF-8' >> /etc/locale.gen
+      locale-gen en_US.UTF-8
     else
       # Assume it is a RPM based distro
-      dnf install -y sudo fish ripgrep less util-linux-user openssh-server
+      dnf install -y sudo fish ripgrep less util-linux-user openssh-server glibc-langpack-en
       # Replace sudo PAM config with a minimal permissive one.
       # The default AlmaLinux PAM stack fails in containers due to missing
       # services (SSSD, systemd, etc.), blocking sudo even with NOPASSWD.
