@@ -274,17 +274,37 @@ for key in id_rsa.pub id_ed25519.pub id_ecdsa.pub; do
 done
 
 
+# Use the fish found on the host PATH as the login shell when it lives in a
+# directory that is mounted into the container ($HOME or /nix/store);
+# otherwise keep the fish installed in the image.
+SHELL_SETUP=":"
+HOST_FISH=$(command -v fish || true)
+if [ -n "$HOST_FISH" ]; then
+  HOST_FISH=$(readlink -f "$HOST_FISH")
+  case "$HOST_FISH" in
+    "$HOME"/*) CONTAINER_FISH="/home/$USER${HOST_FISH#"$HOME"}" ;;
+    /nix/store/*) CONTAINER_FISH=$HOST_FISH ;;
+    *) CONTAINER_FISH="" ;;
+  esac
+  if [ -n "$CONTAINER_FISH" ]; then
+    echo "Using $CONTAINER_FISH as the shell for $USER"
+    SHELL_SETUP="if [ -x '$CONTAINER_FISH' ]; then grep -qxF '$CONTAINER_FISH' /etc/shells || echo '$CONTAINER_FISH' >> /etc/shells; usermod -s '$CONTAINER_FISH' $USER; fi"
+  else
+    echo "fish at $HOST_FISH is not in a mounted directory; keeping the image's fish"
+  fi
+fi
+
 echo "Starting $CONTAINER_NAME"
 
 if [ ! -z ${NO_SSHD+x} ]; then
     docker run ${ARGS} \
-           $DEV_IMAGE_NAME  bash -c "tail -f /dev/null"
+           $DEV_IMAGE_NAME  bash -c "$SHELL_SETUP; tail -f /dev/null"
     exit 0
 elif (( REX )); then
     # sshd daemonizes; the rex server runs in the foreground as the dev user.
     docker run ${ARGS} \
-           $DEV_IMAGE_NAME  bash -c "ssh-keygen -A && /usr/sbin/sshd -e && exec runuser -u $USER -- env HOME=/home/$USER /usr/local/bin/rex server run"
+           $DEV_IMAGE_NAME  bash -c "$SHELL_SETUP; ssh-keygen -A && /usr/sbin/sshd -e && exec runuser -u $USER -- env HOME=/home/$USER /usr/local/bin/rex server run"
 else
       docker run ${ARGS} \
-                $DEV_IMAGE_NAME  bash -c "ssh-keygen -A && /usr/sbin/sshd -D -e"
+                $DEV_IMAGE_NAME  bash -c "$SHELL_SETUP; ssh-keygen -A && /usr/sbin/sshd -D -e"
 fi
