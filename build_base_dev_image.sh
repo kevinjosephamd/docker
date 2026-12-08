@@ -16,6 +16,9 @@ Options:
   --no-sshd     Do not start sshd in the container.
   --build-arg   Docker build arguments to pass to the build command. Key=Value pairs.
   --ca-cert     CA certificate to trust during the Docker build.
+  --rex         Install the rex server in the container (mounted from the host
+                binary; override with REX_BIN) and run it. Implies sshd, so
+                --no-sshd is ignored.
 
 Example:
   $0 ./Dockerfile
@@ -28,6 +31,7 @@ no_cache=""
 PORT=50000
 DOCKER_BUILD_ARGS=""
 CA_CERT=""
+REX=0
 while (( $# )); do
   case "$1" in
     -h|--help)
@@ -52,6 +56,8 @@ while (( $# )); do
         no_cache="--no-cache"; shift ;;
     --no-sshd)
         NO_SSHD=1; shift ;;
+    --rex)
+        REX=1; shift ;;
     --)         # explicit end of flags: ./script -- --no-cache file.txt
         shift; break ;;
     -*)         # any other -something
@@ -237,6 +243,18 @@ else
 fi
 
 
+if (( REX )); then
+  # rex needs sshd, so it overrides --no-sshd.
+  unset NO_SSHD
+  REX_BIN=${REX_BIN:-$(command -v rex || true)}
+  if [ -z "$REX_BIN" ] || [ ! -x "$REX_BIN" ]; then
+    echo "ERROR: --rex requires a rex binary on PATH or REX_BIN set" >&2
+    exit 1
+  fi
+  REX_BIN=$(readlink -f "$REX_BIN")
+  ARGS="${ARGS} -v ${REX_BIN}:/usr/local/bin/rex:ro"
+fi
+
 SSH_DIR="$HOME/.ssh"
 AUTH_KEYS="$SSH_DIR/authorized_keys"
 chmod 700 $SSH_DIR
@@ -262,6 +280,10 @@ if [ ! -z ${NO_SSHD+x} ]; then
     docker run ${ARGS} \
            $DEV_IMAGE_NAME  bash -c "tail -f /dev/null"
     exit 0
+elif (( REX )); then
+    # sshd daemonizes; the rex server runs in the foreground as the dev user.
+    docker run ${ARGS} \
+           $DEV_IMAGE_NAME  bash -c "ssh-keygen -A && /usr/sbin/sshd -e && exec runuser -u $USER -- env HOME=/home/$USER /usr/local/bin/rex server run"
 else
       docker run ${ARGS} \
                 $DEV_IMAGE_NAME  bash -c "ssh-keygen -A && /usr/sbin/sshd -D -e"
